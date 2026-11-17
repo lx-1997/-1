@@ -308,7 +308,7 @@ def test_stories_for_symbol_returns_timeline(env):
 def test_public_timeline_separates_company_and_industry_and_filters_originals(env):
     from deepfocus_api.stories_api import stories_by_symbol
 
-    company_title = "贵州茅台发布直营渠道公告"
+    company_title = "【国泰海通】i茅台优化销售模式"
     industry_title = "白酒行业批价更新，关注贵州茅台渠道库存变化"
     annotate_content(
         content_id="company-flash", content_type="flash", title=company_title, source_name="公司公告",

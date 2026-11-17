@@ -1700,7 +1700,9 @@ def public_symbol_timeline(symbol: str, *, days: int, limit: int) -> list[dict[s
         if card['kind'] not in ('company', 'theme'):
             continue
         title = card['title']
-        title_symbols = {entity['symbol'] for entity in extract_symbols(title)}
+        # The direct-sales app can be the headline subject without naming its operator.
+        subject_title = re.sub(r'^((?:【[^】]+】\s*)?)i茅台', r'\1贵州茅台', title, flags=re.IGNORECASE)
+        title_symbols = {entity['symbol'] for entity in extract_symbols(subject_title)}
         scope = 'company' if (card['kind'] == 'company' and card['symbol'] == symbol
                               and title_symbols == {symbol}) else 'related'
         if scope == 'related' and card['kind'] == 'company' and not card['theme_labels'] and symbol not in title_symbols:
