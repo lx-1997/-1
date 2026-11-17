@@ -339,7 +339,37 @@ def _stock_faq(name: str, symbol: str, verdict: str, score: Any, conf_txt: str, 
     return html_block, ([faq_node] if faq_node else [])
 
 
-def render_stock_page_html(ts: dict[str, Any], related: list[dict[str, Any]], page_url: str = "") -> str:
+def _stock_changes_html(changes: dict[str, Any]) -> str:
+    today = changes["date"]
+    coverage = changes["coverage"]
+    items = changes["items"]
+    current = [row for row in items if row["date"] == today]
+    shown = current or items
+    heading = "今日变化" if current or not items else "最近变化"
+    if not any(coverage.values()):
+        detail = "事件来源暂不可用，请稍后刷新。"
+    elif not items:
+        detail = "可用来源近 7 天未查到可核验的公司事件。"
+    elif not current:
+        detail = "今日未查到可核验的公司事件，以下是近 7 天的资料。"
+    else:
+        detail = ""
+    if any(coverage.values()) and not all(coverage.values()):
+        missing = "公司新闻" if not coverage["reports"] else "公司公告"
+        detail += f" {missing}来源暂不可用。"
+    rows = "".join(
+        f'<li><a href="{_esc(row["url"])}" rel="noopener noreferrer">{_esc(row["title"])}</a> '
+        f'<small>{_esc(row["date"])} {_esc(row["time"])} · {_esc(row["source"])}</small></li>'
+        for row in shown
+    )
+    return (
+        f'<section id="today-changes" class="dim"><h2>{heading} · {_esc(today)}</h2>'
+        f'{f"<p>{_esc(detail.strip())}</p>" if detail else ""}'
+        f'{f"<ul>{rows}</ul>" if rows else ""}</section>'
+    )
+
+
+def render_stock_page_html(ts: dict[str, Any], related: list[dict[str, Any]], page_url: str = "", changes: Optional[dict[str, Any]] = None) -> str:
     symbol = str(ts.get("symbol") or "").upper()
     name = str(ts.get("name") or symbol)
     verdict = str(ts.get("overall_verdict") or "数据不足")
@@ -365,6 +395,8 @@ def render_stock_page_html(ts: dict[str, Any], related: list[dict[str, Any]], pa
         f'<div class="meta">{_esc(price_bit)} · 综合分 {_esc(ts.get("overall_score"))} · {_esc(conf_txt)}'
         f' · 生成于 {_esc(_beijing_time(ts.get("generated_at")))}</div>'
     )
+    if changes is not None:
+        parts.append(_stock_changes_html(changes))
     # answer-first TL;DR：自带日期与研判，便于 AI 引擎整段引用。
     if not thin:
         tldr = neutralize_text(

@@ -10702,6 +10702,21 @@ async def public_feed() -> Response:
                     media_type="application/rss+xml; charset=utf-8")
 
 
+@app.get("/api/stock/changes")
+async def public_stock_changes(response: Response, symbols: str = "") -> dict:
+    from .stock_changes import MAX_SYMBOLS, beijing_today, is_supported_symbol, stock_changes
+
+    if len(symbols) > MAX_SYMBOLS * 7:
+        raise HTTPException(status_code=400, detail=f"每次最多查询 {MAX_SYMBOLS} 只 A 股")
+    codes = list(dict.fromkeys(symbols.split(",")))
+    if len(codes) > MAX_SYMBOLS or any(not is_supported_symbol(s) for s in codes):
+        raise HTTPException(status_code=400, detail="请提供有效的 A 股代码")
+    today = beijing_today()
+    results = await asyncio.gather(*(stock_changes(code, today) for code in codes))
+    response.headers["Cache-Control"] = "public, max-age=30"
+    return {"date": today.isoformat(), "results": results}
+
+
 @app.get("/stock/{symbol}", response_class=HTMLResponse, include_in_schema=False)
 async def public_stock_page(symbol: str, request: Request, market: str = "") -> HTMLResponse:
     sym = (symbol or "").strip().upper()
@@ -10725,7 +10740,16 @@ async def public_stock_page(symbol: str, request: Request, market: str = "") -> 
                 await async_record_datapoint("seo_tear_sheet", sym, ts_dict, market=(market or "").upper())
     await async_record_datapoint("seo_view", sym, {"path": "stock"}, market=(market or "").upper())  # 页面热度（推荐/榜单信号）
     related = _seo_related_stocks(sym, (market or "").upper())
-    return HTMLResponse(seo_pages.render_stock_page_html(ts_dict, related, page_url=_canonical_url(request)))
+    from .stock_changes import beijing_today, is_supported_symbol, stock_changes, summarize_changes
+
+    changes = None
+    if (market or "").upper() in {"", "A", "CN"} and is_supported_symbol(sym):
+        today = beijing_today()
+        try:
+            changes = await asyncio.wait_for(stock_changes(sym, today), timeout=1.5)
+        except TimeoutError:
+            changes = summarize_changes(sym, today, None, None)
+    return HTMLResponse(seo_pages.render_stock_page_html(ts_dict, related, page_url=_canonical_url(request), changes=changes))
 
 
 @app.get("/articles", response_class=HTMLResponse, include_in_schema=False)

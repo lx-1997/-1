@@ -8,7 +8,7 @@ import sqlite3
 from . import db
 import uuid
 from collections.abc import Awaitable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Optional
 
@@ -153,6 +153,24 @@ def init_realtime_message_db() -> None:
         conn.commit()
 
 
+def _is_delayed_dao_flash(message: RealtimeMessageRecord) -> bool:
+    """Delayed collection belongs in history and catch-up, not live alerts."""
+    if message.topic != "快讯" or message.source_type != "dao-news":
+        return False
+    try:
+        published = datetime.fromisoformat(str(message.metadata.get("source_time") or "").replace("Z", "+00:00"))
+        beijing = timezone(timedelta(hours=8))
+        if published.tzinfo is None:
+            published = published.replace(tzinfo=beijing)
+        received = datetime.fromisoformat(message.created_at.replace("Z", "+00:00"))
+        return (
+            received - published > timedelta(hours=4)
+            or published.astimezone(beijing).date() < received.astimezone(beijing).date()
+        )
+    except (TypeError, ValueError):
+        return False
+
+
 def create_realtime_message(request: RealtimeMessageCreateRequest) -> Optional[RealtimeMessageRecord]:
     # 来源策略先于内容清洗：TradeAlpha 的品牌字样会在 news_filter.scrub 中被抹掉，
     # 若先 scrub 再判断就会把已停用来源误当成普通资料保留下来。
@@ -228,8 +246,9 @@ def create_realtime_message(request: RealtimeMessageCreateRequest) -> Optional[R
                      record.get("title") or "", record.get("content") or "", record.get("created_at") or "")
     except Exception:  # noqa: BLE001
         pass
-    _broadcast_message(message)
-    _run_post_hooks(message)
+    if not _is_delayed_dao_flash(message):
+        _broadcast_message(message)
+        _run_post_hooks(message)
     return message
 
 

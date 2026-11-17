@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { apiGet, apiPost } from '../services/apiClient';
 import { drainRealtimeMessages, fetchRealtimeMessagePage, newestMessageCursor, type RealtimeMessageCursor } from '../services/realtimeCursor';
+import { flashBeijingDate, flashPublicationTime, formatFlashPublication, latestFlashPublication } from '../utils/flashPublication';
 import {
   listRealtimeMessages,
   getRealtimeMessageById,
@@ -15,6 +16,7 @@ import {
   StreamConnectionStatus,
 } from '../services/eventService';
 import ShareButton from './common/ShareButton';
+import WatchlistChanges from './terminal/WatchlistChanges';
 import MarketPulse from './MarketPulse';
 import ShareModal, { ShareTarget } from './ShareModal';
 import AiInterpretationExportActions from './common/AiInterpretationExportActions';
@@ -1174,14 +1176,6 @@ function loadCachedFeedSyncAt(): number | null {
   const value = Number(LS.read(FEED_CACHE_SYNC_KEY, 0));
   return Number.isFinite(value) && value > 0 ? value : null;
 }
-function formatSyncAge(timestamp: number | null): string {
-  if (!timestamp) return '尚未成功同步';
-  const age = Math.max(0, Date.now() - timestamp);
-  if (age < 10_000) return '刚刚';
-  if (age < 60_000) return `${Math.floor(age / 1000)} 秒前`;
-  if (age < 3_600_000) return `${Math.floor(age / 60_000)} 分钟前`;
-  return `${Math.floor(age / 3_600_000)} 小时前`;
-}
 
 const FinancialTerminal: React.FC<{ appState?: any }> = () => {
   const session = useAuth();
@@ -1264,6 +1258,10 @@ const FinancialTerminal: React.FC<{ appState?: any }> = () => {
   const [callsSummary, setCallsSummary] = useState<authService.CallSummary | null>(null);
   const [callsUnseen, setCallsUnseen] = useState(0);
   const [messages, setMessages] = useState<RealtimeMessageRecord[]>(loadCachedFeed);
+  const latestFlashAt = useMemo(() => latestFlashPublication(messages), [messages]);
+  const latestFlashLabel = latestFlashAt === null
+    ? '暂无快讯发布时间'
+    : `最新快讯发布于 ${formatFlashPublication(latestFlashAt)}`;
   const [feedBooted, setFeedBooted] = useState(false);  // 快讯首批是否已拉完（之前显示骨架屏而非"暂无"）
   const [feedLoadError, setFeedLoadError] = useState(false);  // 首批拉取失败 → 区分「失败可重试」与「没消息」
   const [fastNewsLoading, setFastNewsLoading] = useState(false);  // 切到市场快讯时的专题首屏兜底请求
@@ -4506,14 +4504,23 @@ const FinancialTerminal: React.FC<{ appState?: any }> = () => {
   // 全实时流去重后的版本：派生列表（头条/自选相关/资讯流/角标）统一用它，避免同一条重复推送在各处重复出现
   const dedupedMessages = useMemo(() => dedupeMessages(messages), [messages]);
   // 各模块「头条」：优先用 AI 评选(机构交易台标准，每类最多3条、带"为何重要")；拉不到时回退本地规则
+  const headlineDay = flashBeijingDate(Date.now());
   const heads = useMemo(() => {
     const asArr = (v: any): any[] => Array.isArray(v) ? v.filter(Boolean) : v ? [v] : [];
-    if (picks && (asArr(picks.kx).length || asArr(picks.wz).length || asArr(picks.yb).length)) {
-      return { kx: asArr(picks.kx), wz: asArr(picks.wz), yb: asArr(picks.yb) };
-    }
+    const publishedToday = (m: RealtimeMessageRecord) => {
+      const published = flashPublicationTime(m);
+      return published !== null && published <= Date.now() && flashBeijingDate(published) === headlineDay;
+    };
     const ns = dedupedMessages.filter(m => m.topic !== '信号' && m.source_type !== 'dao-signal');
     const top = (arr: RealtimeMessageRecord[]): RealtimeMessageRecord | null => arr.find(m => m.severity === 'critical') || arr[0] || null;
-    const kx = top(ns.filter(m => (m.topic || '') === '快讯'));
+    const kx = top(ns.filter(publishedToday));
+    if (picks && (asArr(picks.kx).length || asArr(picks.wz).length || asArr(picks.yb).length)) {
+      const chosen = asArr(picks.kx).map(pick => {
+        const visible = ns.find(message => message.id === pick.id);
+        return visible ? { ...visible, why: pick.why } : pick;
+      }).filter(publishedToday);
+      return { kx: chosen.length ? chosen : kx ? [kx] : [], wz: asArr(picks.wz), yb: asArr(picks.yb) };
+    }
     let wz: RealtimeMessageRecord | null = top(ns.filter(m => (m.topic || '') === '文章'));
     if (kx && wz && (wz.title.includes(kx.title.slice(0, 12)) || kx.title.includes(wz.title.slice(0, 12)))) wz = null;
     // 研报兜底：只取「够格」(宏观/策略/行业/龙头权重股)报告，避免中小盘个股标题硬上头条
@@ -4525,7 +4532,7 @@ const FinancialTerminal: React.FC<{ appState?: any }> = () => {
       return t.replace(/[-\s]*\d{6,8}$/, '').trim().length >= 9;
     }) || null;
     return { kx: kx ? [kx] : [], wz: wz ? [wz] : [], yb: yb ? [yb] : [] };
-  }, [picks, dedupedMessages, reports]);
+  }, [picks, dedupedMessages, reports, headlineDay]);
   const pinnedIds = useMemo(() => new Set([...heads.kx, ...heads.wz].map((m: any) => m?.id).filter(Boolean) as string[]), [heads]);
   const ybHeadKeys = useMemo(() => new Set(heads.yb.map((y: any) => y.file_id || y.id).filter(Boolean) as string[]), [heads]);
 
@@ -4540,9 +4547,10 @@ const FinancialTerminal: React.FC<{ appState?: any }> = () => {
     ...heads.yb.map((m: any) => ({ kind: 'yb' as const, m })),
   ]), [heads]);
   const railRow = (kind: 'kx' | 'wz' | 'yb', m: any, rank: number) => {
+    const published = kind === 'kx' ? flashPublicationTime(m) : null;
     const time = kind === 'yb'
       ? ((m.date || fmtReportDate(m.created_at) || '').length >= 10 ? (m.date || '').slice(5) : (m.date || fmtReportDate(m.created_at) || ''))
-      : fmtTimeSmart(m.created_at);
+      : published !== null ? fmtTimeSmart(new Date(published).toISOString()) : fmtTimeSmart(m.created_at);
     const onClick = kind === 'yb' ? () => runAiAnalysis(m) : kind === 'wz' ? () => openArticleContent(m) : () => copyNews(m);
     const sev: RealtimeMessageSeverity | null = (m.severity === 'critical' || m.severity === 'warning' || m.severity === 'success') ? m.severity : null;
     return (
@@ -5218,10 +5226,22 @@ const FinancialTerminal: React.FC<{ appState?: any }> = () => {
     } else {
       base = base.filter(m => m.topic === feedFilter);
     }
+    if (feedFilter === '快讯') {
+      return [...base].sort((a, b) =>
+        (flashPublicationTime(b) ?? Date.parse(b.created_at)) - (flashPublicationTime(a) ?? Date.parse(a.created_at)),
+      );
+    }
     return base;
   }, [dedupedMessages, searchMsgs, useServerFeed, feedFilter, watchlistFeed, articles, newsSearching, personalization.items, articleHistory]);
 
-  const messageCategoryEntry = (message: RealtimeMessageRecord): ContentEntry => ({ title: message.title, tags: message.tags, source: message.source_name, kind: message.severity, publishedAt: message.created_at, categoryPaths: message.metadata?.category_paths });
+  const messageCategoryEntry = (message: RealtimeMessageRecord): ContentEntry => {
+    const published = flashPublicationTime(message);
+    return {
+      title: message.title, tags: message.tags, source: message.source_name, kind: message.severity,
+      publishedAt: published === null ? (message.topic === '快讯' ? '' : message.created_at) : new Date(published).toISOString(),
+      categoryPaths: message.metadata?.category_paths,
+    };
+  };
   const newsCategoryEntries = feed.map(messageCategoryEntry);
   // Filter before pagination, preserving matching headlines in the primary list.
   const newsRows = useMemo(() => {
@@ -5245,7 +5265,7 @@ const FinancialTerminal: React.FC<{ appState?: any }> = () => {
     const revision = getAuthSnapshot().revision;
     // 离开第 1 页 → 冻结此刻最新时间为锚点(没有则用首行时间);回到第 1 页 → 解冻恢复实时
     if (p <= 1) setFeedAnchor(null);
-    else setFeedAnchor(prev => prev || (newsRows[0]?.created_at || null));
+    else setFeedAnchor(prev => prev || newestMessageCursor(newsRows)?.created_at || null);
     // 文章标签：服务端快照只有最新 ~200 条，按 before 游标向历史补拉更旧批次
     // (不写进 searchMsgs——60s 定时校对会整体替换它，历史批次会被冲掉)
     if (feedFilter === '文章' && !newsSearching && p * pageSize > newsRows.length && !articleHistDone && !histLoading) {
@@ -5404,9 +5424,10 @@ const FinancialTerminal: React.FC<{ appState?: any }> = () => {
   const headlineRow = (kind: 'kx' | 'wz' | 'yb', m: any) => {
     const tag = kind === 'kx' ? '快讯' : kind === 'wz' ? '文章' : '研报';
     // 时间与非头条一致：快讯/文章=发布时刻 HH:MM:SS（前导列）；研报=日期 MM-DD
+    const published = kind === 'kx' ? flashPublicationTime(m) : null;
     const time = kind === 'yb'
       ? ((m.date || fmtReportDate(m.created_at) || '').length >= 10 ? (m.date || '').slice(5) : (m.date || fmtReportDate(m.created_at) || ''))
-      : fmtTimeSmart(m.created_at);
+      : published !== null ? fmtTimeSmart(new Date(published).toISOString()) : fmtTimeSmart(m.created_at);
     const onClick = kind === 'yb' ? () => runAiAnalysis(m) : kind === 'wz' ? () => openArticleContent(m) : () => copyNews(m);
     return (
       <div key={'hl-' + kind + (m.id || m.filename)} className={`bbt-nrow bbt-nrow--click bbt-nrow--pin pin-${kind}`} onClick={onClick} title={kind === 'kx' ? '点击复制' : kind === 'wz' ? '点开原文' : 'AI解析研报'}>
@@ -5479,6 +5500,7 @@ const FinancialTerminal: React.FC<{ appState?: any }> = () => {
 
   const renderNewsRow = (m: RealtimeMessageRecord, pinned = false, wlSyms?: string[], personalWhy?: string) => {
     const isFlash = (m.topic || '') === '快讯';
+    const published = flashPublicationTime(m);
     const isArticle = (m.topic || '') === '文章';
     // 首屏失败时仍可展示本地缓存，但必须把它和实时内容视觉上区分开，避免旧日期被误认为实时。
     const staleCache = feedLoadError && (!feedSyncedAt || Date.now() - feedSyncedAt > 86_400_000);
@@ -5509,7 +5531,9 @@ const FinancialTerminal: React.FC<{ appState?: any }> = () => {
         title={isFlash ? '点击正文展开/收起；点击其它区域复制' : '点开原文'}>
         {pinned && <span className="bbt-pin-badge">★ 头条</span>}
         {wlSyms && wlSyms.length > 0 && <span className="bbt-wl-badge" title={`点击查看 ${nameOf(wlSyms[0])}`} onClick={e => { e.stopPropagation(); selectStock(wlSyms[0]); }}>★ 自选 {wlSyms.slice(0, 2).map(s => nameOf(s)).join('·')}{wlSyms.length > 2 ? ` +${wlSyms.length - 2}` : ''}</span>}
-        <span className="bbt-ntime">{fmtTimeSmart(m.created_at)}</span>
+        <span className="bbt-ntime" title={isFlash ? (published === null ? '发布时间未提供，显示收录时间' : '原始发布时间 · 北京时间') : undefined}>
+          {published !== null ? fmtTimeSmart(new Date(published).toISOString()) : isFlash ? `收录 ${fmtTimeSmart(m.created_at)}` : fmtTimeSmart(m.created_at)}
+        </span>
         {staleCache && <span className="bbt-cache-label" title="资讯服务暂未同步成功，当前内容来自本地缓存">历史缓存</span>}
         {/* 中性「资讯」标签无信息量、纯噪音 → 不显示；只在利好/利空/紧急时才标，凸显真正的信号。
             AI 判定（metadata.ai_sentiment）优先于关键词；悬浮显示 AI 的多空细分（利好xxx，利空xxx） */}
@@ -5907,7 +5931,7 @@ const FinancialTerminal: React.FC<{ appState?: any }> = () => {
           </div>}
         </>}
         <div className="bbt-side-spacer" />
-        <div className={`bbt-side-status ${sidebarConnectionClass}`} title={`资讯连接状态 · 最近同步 ${formatSyncAge(feedSyncedAt)}`}><span className="bbt-side-status-dot" />{sidebarConnectionLabel}</div>
+        <div className={`bbt-side-status ${sidebarConnectionClass}`} title={latestFlashLabel}><span className="bbt-side-status-dot" />{sidebarConnectionLabel}</div>
         <AccentThemePicker compact />
         <button type="button" className="bbt-side-foot" onClick={() => { setSideNavOpen(false); toggleTheme(); }}><span>{theme === 'dark' ? '☼' : '☾'}</span>{theme === 'dark' ? '浅色模式' : '深色模式'}</button>
       </aside>
@@ -6245,7 +6269,7 @@ const FinancialTerminal: React.FC<{ appState?: any }> = () => {
         <span className="bbt-live-copy">北京时间 <TerminalClock /></span>
         <span className="bbt-live-copy">自选 <b>{watchlist.length}</b> 只</span>
         <span className="bbt-live-wave" aria-hidden="true"><i /><i /><i /><i /><i /></span>
-        <span className="bbt-live-sync">最近同步 {formatSyncAge(feedSyncedAt)}</span>
+        <span className="bbt-live-sync" title="快讯原始发布时间 · 北京时间">{latestFlashLabel}</span>
       </div>
 
       {active && quotes[active] && (() => {
@@ -6694,6 +6718,9 @@ const FinancialTerminal: React.FC<{ appState?: any }> = () => {
             <span className="c-num bbt-th eq-extra" onClick={() => toggleSort('vol')}>量{sortMark('vol')}</span>
           </div>
           <div className="bbt-qbody">
+            {sideNavKey === 'stocks' && !collapsed.eq && watchlistReady && (
+              <WatchlistChanges symbols={watchlist} nameOf={nameOf} />
+            )}
             {quotesError && Object.keys(quotes).length === 0 && watchlist.length > 0 && (
               <div className="bbt-quotes-warn">⚠ 行情源暂时不可用，正在自动重试…</div>
             )}
@@ -6925,7 +6952,7 @@ const FinancialTerminal: React.FC<{ appState?: any }> = () => {
               )}
               {feedBooted && feedLoadError && messages.length > 0 && !active && !newsQuery.trim() && feedFilter !== '自选' && (
                 <div className="bbt-feed-stale" role="status">
-                  <span>⚠️ {browserOnline ? '资讯服务暂不可用' : '设备当前离线'} · 正在展示本地缓存 · 最近同步 {formatSyncAge(feedSyncedAt)}</span>
+                  <span>⚠️ {browserOnline ? '资讯服务暂不可用' : '设备当前离线'} · 正在展示本地缓存 · {latestFlashLabel}</span>
                   <button className="bbt-retry-btn" onClick={() => { setFeedBooted(false); loadInitial(); }}>↻ 重试</button>
                 </div>
               )}
@@ -7104,8 +7131,8 @@ const FinancialTerminal: React.FC<{ appState?: any }> = () => {
 
       <div className="bbt-status">
         <span className="bbt-status-disc">⚠ 仅供研究与教育用途，不构成投资建议，据此操作风险自负</span>
-        <span className={`bbt-conn c-${status}`} title={`快讯实时推送连接状态 · 最近同步 ${formatSyncAge(feedSyncedAt)}`}>● {STATUS_LABEL[status]}</span>
-        <span className="bbt-sync-meta" title="资讯数据最近一次成功同步时间">资讯同步 {formatSyncAge(feedSyncedAt)}</span>
+        <span className={`bbt-conn c-${status}`} title="快讯实时推送连接状态">● {STATUS_LABEL[status]}</span>
+        <span className="bbt-sync-meta" title="快讯原始发布时间 · 北京时间">{latestFlashLabel}</span>
         {/* 自选面板被"最大化其它面板"挤没时，这里是唯一还能看到涨跌家数的地方；平时已在自选面板头部显示过，不重复。
             右侧原始的 NEWS/RES/EQ 计数是内部调试信息，对用户无意义，去掉。 */}
         {maxed && maxed !== 'eq' && (

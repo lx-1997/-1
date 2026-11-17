@@ -1,0 +1,56 @@
+.bbt-watch-changes {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--bbt-border, rgba(135, 145, 165, .3));
+}
+.bbt-watch-changes header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.bbt-watch-changes h2 {
+  margin: 0;
+  font-size: 13px;
+}
+.bbt-watch-changes header span, .bbt-watch-changes small, .bbt-watch-changes p {
+  font-size: 11px;
+  opacity: .76;
+}
+.bbt-watch-changes p { margin: 5px 0 0; }
+.bbt-watch-changes ul {
+  display: grid;
+  gap: 6px;
+  margin: 7px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.bbt-watch-changes li {
+  display: grid;
+  grid-template-columns: minmax(55px, 25%) minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+.bbt-watch-changes a {
+  color: inherit;
+  text-underline-offset: 2px;
+}
+.bbt-watch-change-stock { font-weight: 600; }
+.bbt-watch-change-event { display: grid; gap: 2px; min-width: 0; }
+.bbt-watch-change-event a {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.bbt-watch-change-more {
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

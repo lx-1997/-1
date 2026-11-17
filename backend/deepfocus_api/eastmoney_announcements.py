@@ -104,10 +104,12 @@ async def fetch_stock_announcements(symbol: str, days: int = 30, limit: int = 12
         async with httpx.AsyncClient(trust_env=False, timeout=12.0) as client:
             r = await client.get(EASTMONEY_NOTICE_URL, params=params, headers=EASTMONEY_HEADERS)
             r.raise_for_status()
-            data = (r.json() or {}).get("data") or {}
+            data = (r.json() or {}).get("data")
     except Exception:  # noqa: BLE001
         return None
-    rows2 = data.get("list") if isinstance(data, dict) else None
+    if not isinstance(data, dict) or not isinstance(data.get("list"), list):
+        return None
+    rows2 = data["list"]
     items: list[dict[str, Any]] = []
     for it in (rows2 or [])[: int(limit or 12)]:
         if not isinstance(it, dict):

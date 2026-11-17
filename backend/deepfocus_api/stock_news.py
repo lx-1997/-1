@@ -24,7 +24,7 @@ _HEADERS = {
     "Referer": "https://so.eastmoney.com/",
 }
 
-_CACHE: dict[str, tuple[float, list]] = {}
+_CACHE: dict[str, tuple[float, list, bool]] = {}
 _CACHE_TTL = 600.0  # 10 分钟：资讯时效性强但不必每次现抓
 
 
@@ -52,12 +52,14 @@ async def fetch_stock_news(
     symbol: str,
     market: Optional[str] = None,
     limit: int = 8,
+    *,
+    strict: bool = False,
 ) -> list[dict]:
     """抓取某只股票最近的新闻/资讯（时间倒序、近期优先）。
 
     入参 symbol 可为代码（600519）或带后缀（600519.SH），market 仅占位兼容签名。
     返回 list[{title, date, summary, url, source}]，每项已去高亮标签、清洗。
-    无数据/任何失败 → []（绝不抛异常）。
+    默认无数据或失败返回 []；strict 允许调用方区分失败和空结果。
     """
     raw = re.sub(r"\.US$", "", str(symbol or "").upper().strip())
     is_us = (market or "").upper() == "US" or (not market and bool(re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,9}", raw)))
@@ -71,10 +73,13 @@ async def fetch_stock_news(
 
     cache_key = f"{'US' if is_us else 'CN_HK'}:{code}:{limit}"
     hit = _CACHE.get(cache_key)
-    if hit and (time.time() - hit[0]) < _CACHE_TTL:
+    if hit and (time.time() - hit[0]) < (_CACHE_TTL if hit[2] else 45):
+        if strict and not hit[2]:
+            raise RuntimeError("stock news source unavailable")
         return hit[1]
 
     results: list[dict] = []
+    success = False
     try:
         param = {
             "uid": "",
@@ -99,7 +104,9 @@ async def fetch_stock_news(
             r = await client.get(_SEARCH_URL, params=params, headers=_HEADERS)
         if r.status_code == 200:
             data = _strip_jsonp(r.text) or {}
-            items = ((data.get("result") or {}).get("cmsArticleWebOld")) or []
+            items = (data.get("result") or {}).get("cmsArticleWebOld")
+            if not isinstance(items, list):
+                raise ValueError("unexpected stock news response")
             for it in items:
                 title = clean_title(it.get("title") or "")
                 if not title:
@@ -117,8 +124,14 @@ async def fetch_stock_news(
                 )
                 if len(results) >= limit:
                     break
+            success = True
     except Exception:
         results = []
 
-    _CACHE[cache_key] = (time.time(), results)
+    _CACHE.pop(cache_key, None)
+    if len(_CACHE) >= 1024:
+        _CACHE.pop(next(iter(_CACHE)))
+    _CACHE[cache_key] = (time.time(), results, success)
+    if strict and not success:
+        raise RuntimeError("stock news source unavailable")
     return results

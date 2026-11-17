@@ -1042,6 +1042,7 @@ PUBLIC_EXACT = frozenset(
         "/api/market/search",       # 标的搜索（命令面板）
         "/api/market/kline",        # 个股日线 K 线（OHLC，终端蜡烛图，免费层）
         "/api/stock/tear-sheet",    # 个股速判卡首张免费预览；完整历史/横向数据仍由前端登录墙控制
+        "/api/stock/changes",       # 公开公司公告和资讯链接，不读取账号
         "/api/market-dashboard",    # 大盘指标盘
         "/api/market-dashboard/insight-study",  # 封存公开指数研究报告，仅只读
         "/api/market-dashboard/ashare",  # 公开A股汇总指标，不含账号数据
