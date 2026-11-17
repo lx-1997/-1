@@ -56,7 +56,7 @@ function buildTimeline(stories: StockStoryEvent[], changes: WatchlistChange[]) {
     const [date = '', time = ''] = Number.isNaN(stamp.valueOf()) ? [] : beijingClock.format(stamp).split(' ');
     const group = story.scope === 'company' ? company : related;
     group.push({ id: story.id, title: story.title, date, time: published ? time : '',
-      label: [story.source_type, '站内事件线索'].filter(Boolean).join(' · '), sources: story.sources });
+      label: [story.source_type, !story.sources.length && '站内事件线索'].filter(Boolean).join(' · '), sources: story.sources });
     titles.add(story.title);
     for (const source of story.sources) {
       const url = originalUrl(source.url);

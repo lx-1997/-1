@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -305,9 +306,14 @@ def test_stories_for_symbol_returns_timeline(env):
     assert story_engine.stories_for_symbol("999999") == []
 
 
-def test_public_timeline_separates_company_and_industry_and_filters_originals(env):
+def test_public_timeline_separates_company_and_industry_and_filters_originals(env, monkeypatch):
+    from deepfocus_api import industry_news
     from deepfocus_api.stories_api import stories_by_symbol
 
+    async def no_public_articles(_keyword):
+        return []
+
+    monkeypatch.setattr(industry_news, "_articles", no_public_articles)
     company_title = "【国泰海通】i茅台优化销售模式"
     industry_title = "白酒行业批价更新，关注贵州茅台渠道库存变化"
     annotate_content(
@@ -315,7 +321,7 @@ def test_public_timeline_separates_company_and_industry_and_filters_originals(en
         symbol="600519", url="https://news.example/story/0", published_at=NOW.isoformat(), access_level="public",
     )
     story_engine.rebuild_stories(window_hours=72, now=NOW)
-    legacy = stories_by_symbol("600519")
+    legacy = asyncio.run(stories_by_symbol("600519"))
     assert "stories" in legacy and "timeline" not in legacy
     assert all("items" not in card for card in legacy["stories"])
 
@@ -339,7 +345,7 @@ def test_public_timeline_separates_company_and_industry_and_filters_originals(en
                             source_name, url, access_level, published_at) VALUES (?, ?, 'fact', 0.8, ?, ?, 'test', ?, ?, ?)""",
                          (story_id, content_id, kind, title, url, access, NOW.isoformat()))
 
-    timeline = stories_by_symbol("600519", timeline=True)["timeline"]
+    timeline = asyncio.run(stories_by_symbol("600519", timeline=True))["timeline"]
     assert len(timeline) == 2
     by_scope = {entry["scope"]: entry for entry in timeline}
     assert by_scope["company"]["title"] == company_title

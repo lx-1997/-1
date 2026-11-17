@@ -14,9 +14,11 @@ import logging
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 
 from . import story_engine, story_events, user_profile, write_guard
 from .auth import optional_current_user, require_current_user
+from .industry_news import add_public_industry_events
 
 logger = logging.getLogger("deepfocus.stories_api")
 
@@ -94,7 +96,7 @@ async def stories_brief(window_hours: int = story_engine.WINDOW_HOURS_DEFAULT, f
 
 
 @router.get("/api/stories/symbol/{symbol}")
-def stories_by_symbol(symbol: str, days: int = 30, limit: int = 30, timeline: bool = False) -> dict[str, Any]:
+async def stories_by_symbol(symbol: str, days: int = 30, limit: int = 30, timeline: bool = False) -> dict[str, Any]:
     """标的下钻：某只票近 N 天的故事时间线（工作区/个股页用）。匿名可访问。"""
     symbol = (symbol or "").strip().upper()[:20]
     if not symbol:
@@ -102,8 +104,10 @@ def stories_by_symbol(symbol: str, days: int = 30, limit: int = 30, timeline: bo
     days = max(1, min(int(days or 30), 90))
     limit = max(1, min(int(limit or 30), 100))
     if timeline:
-        return {'symbol': symbol, 'timeline': story_engine.public_symbol_timeline(symbol, days=days, limit=min(limit, 30))}
-    stories = story_engine.stories_for_symbol(symbol, days=days, limit=limit)
+        limit = min(limit, 30)
+        rows = await run_in_threadpool(story_engine.public_symbol_timeline, symbol, days=days, limit=limit)
+        return {'symbol': symbol, 'timeline': await add_public_industry_events(symbol, rows, days=days, limit=limit)}
+    stories = await run_in_threadpool(story_engine.stories_for_symbol, symbol, days=days, limit=limit)
     return {"symbol": symbol, "stories": stories}
 
 

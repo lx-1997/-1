@@ -72,7 +72,17 @@ async def fetch_stock_news(
         limit = 8
 
     cache_key = f"{'US' if is_us else 'CN_HK'}:{code}:{limit}"
-    hit = _CACHE.get(cache_key)
+    return await _fetch_public_news(code, limit, cache_key=cache_key, strict=strict)
+
+
+async def search_public_news(keyword: str, limit: int) -> list[dict]:
+    """Search the same public article index with a server-selected topic."""
+    limit = max(1, min(limit, 30))
+    return await _fetch_public_news(keyword, limit, cache_key=None, strict=True)
+
+
+async def _fetch_public_news(keyword: str, limit: int, *, cache_key: Optional[str], strict: bool) -> list[dict]:
+    hit = _CACHE.get(cache_key) if cache_key else None
     if hit and (time.time() - hit[0]) < (_CACHE_TTL if hit[2] else 45):
         if strict and not hit[2]:
             raise RuntimeError("stock news source unavailable")
@@ -83,7 +93,7 @@ async def fetch_stock_news(
     try:
         param = {
             "uid": "",
-            "keyword": code,
+            "keyword": keyword,
             "type": ["cmsArticleWebOld"],
             "client": "web",
             "clientType": "web",
@@ -128,10 +138,11 @@ async def fetch_stock_news(
     except Exception:
         results = []
 
-    _CACHE.pop(cache_key, None)
-    if len(_CACHE) >= 1024:
-        _CACHE.pop(next(iter(_CACHE)))
-    _CACHE[cache_key] = (time.time(), results, success)
+    if cache_key:
+        _CACHE.pop(cache_key, None)
+        if len(_CACHE) >= 1024:
+            _CACHE.pop(next(iter(_CACHE)))
+        _CACHE[cache_key] = (time.time(), results, success)
     if strict and not success:
         raise RuntimeError("stock news source unavailable")
     return results
