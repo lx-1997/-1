@@ -50,6 +50,7 @@ import time
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Optional, Sequence
+from urllib.parse import urlsplit
 
 from . import db
 from . import securities_master
@@ -1614,14 +1615,16 @@ def _item_payload(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def _attach_items(conn: sqlite3.Connection, cards: Sequence[dict[str, Any]], *, per_story: int = 5) -> None:
+def _attach_items(conn: sqlite3.Connection, cards: Sequence[dict[str, Any]], *, per_story: int = 5,
+                  public_news_only: bool = False) -> None:
     """批量给卡片附上 top-N 成员内容（就地写入 ``card['items']``），避免 N+1 查询。"""
     if not cards:
         return
     ids = [card["story_id"] for card in cards]
     marks = ",".join("?" * len(ids))
+    access_filter = "AND access_level = 'public' AND content_type IN ('flash', 'article')" if public_news_only else ""
     rows = conn.execute(
-        f"SELECT * FROM story_items WHERE story_id IN ({marks}) ORDER BY story_id, rank DESC",
+        f"SELECT * FROM story_items WHERE story_id IN ({marks}) {access_filter} ORDER BY story_id, rank DESC",
         ids,
     ).fetchall()
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -1656,7 +1659,8 @@ def story_detail(story_id: str, *, item_limit: int = 40) -> Optional[dict[str, A
     return card
 
 
-def stories_for_symbol(symbol: str, *, days: int = 30, limit: int = 30, with_items: int = 0) -> list[dict[str, Any]]:
+def stories_for_symbol(symbol: str, *, days: int = 30, limit: int = 30, with_items: int = 0,
+                       public_news_only: bool = False) -> list[dict[str, Any]]:
     """个股故事时间线：该股相关事件簇按最近活跃排序。"""
     clean = str(symbol or "").strip().upper()
     if not clean:
@@ -1672,8 +1676,57 @@ def stories_for_symbol(symbol: str, *, days: int = 30, limit: int = 30, with_ite
         ).fetchall()
         cards = [_row_to_card(row) for row in rows]
         if with_items > 0 and cards:
-            _attach_items(conn, cards, per_story=max(1, min(int(with_items), 20)))
+            _attach_items(conn, cards, per_story=max(1, min(int(with_items), 20)), public_news_only=public_news_only)
     return cards
+
+
+def _original_news_url(url: str) -> str:
+    """Exclude publisher homepages, upstream feeds, and asset URLs from original links."""
+    try:
+        parsed = urlsplit(url.strip())
+        if (parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password
+                or parsed.path.strip('/') == '' or parsed.path.lower().startswith(('/api/', '/uploads/'))):
+            return ''
+        return url.strip()
+    except ValueError:
+        return ''
+
+
+def public_symbol_timeline(symbol: str, *, days: int, limit: int) -> list[dict[str, Any]]:
+    """Reuse symbol associations without sending member-only documents or upstream feed URLs."""
+    rows: list[dict[str, Any]] = []
+    seen: dict[str, dict[str, Any]] = {}
+    for card in stories_for_symbol(symbol, days=days, limit=limit, with_items=20, public_news_only=True):
+        if card['kind'] not in ('company', 'theme'):
+            continue
+        title = card['title']
+        title_symbols = {entity['symbol'] for entity in extract_symbols(title)}
+        scope = 'company' if (card['kind'] == 'company' and card['symbol'] == symbol
+                              and title_symbols == {symbol}) else 'related'
+        if scope == 'related' and card['kind'] == 'company' and not card['theme_labels'] and symbol not in title_symbols:
+            continue
+        row = seen.get(title)
+        if row is None:
+            content_types = list(card['by_type'])
+            row = {
+                'id': card['story_id'], 'scope': scope, 'title': title, 'last_seen': card['last_seen'],
+                'source_type': CONTENT_TYPE_LABELS.get(content_types[0], '') if len(content_types) == 1 else '',
+                'sources': [],
+            }
+            rows.append(row)
+            seen[title] = row
+        elif scope == 'related':
+            # An exact headline can be filed under multiple company buckets.
+            row['scope'] = 'related'
+        # A different member of the cluster may cover a different headline. Only link matching sources.
+        sources = row['sources']
+        for item in card['items']:
+            if item['title'] != title:
+                continue
+            url = _original_news_url(item['url'] or '')
+            if url and len(sources) < 3 and all(source['url'] != url for source in sources):
+                sources.append({'name': item['source_name'], 'url': url, 'published_at': item['published_at']})
+    return rows
 
 
 def story_health() -> dict[str, Any]:

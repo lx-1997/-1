@@ -11,6 +11,15 @@ export interface StorySourceRef {
   published_at: string;
 }
 
+export interface StockStoryEvent {
+  id: string;
+  scope: 'company' | 'related';
+  title: string;
+  last_seen: string;
+  source_type: string;
+  sources: StorySourceRef[];
+}
+
 export interface StoryItem {
   content_id: string;
   role: string;
@@ -206,6 +215,12 @@ export function getStoriesBySymbol(symbol: string, days = 30, limit = 30): Promi
   return apiGet<StoriesBySymbolResponse>(`/api/stories/symbol/${encodeURIComponent(symbol)}`, {
     params: { days, limit },
     timeout: 30000,
+  });
+}
+
+export function getStockStoryTimeline(symbol: string, signal: AbortSignal) {
+  return apiGet<{ symbol: string; timeline: StockStoryEvent[] }>(`/api/stories/symbol/${encodeURIComponent(symbol)}`, {
+    params: { days: 30, limit: 30, timeline: true }, signal, timeout: 8000,
   });
 }
 

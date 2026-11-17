@@ -305,6 +305,49 @@ def test_stories_for_symbol_returns_timeline(env):
     assert story_engine.stories_for_symbol("999999") == []
 
 
+def test_public_timeline_separates_company_and_industry_and_filters_originals(env):
+    from deepfocus_api.stories_api import stories_by_symbol
+
+    company_title = "贵州茅台发布直营渠道公告"
+    industry_title = "白酒行业批价更新，关注贵州茅台渠道库存变化"
+    annotate_content(
+        content_id="company-flash", content_type="flash", title=company_title, source_name="公司公告",
+        symbol="600519", url="https://news.example/story/0", published_at=NOW.isoformat(), access_level="public",
+    )
+    story_engine.rebuild_stories(window_hours=72, now=NOW)
+    legacy = stories_by_symbol("600519")
+    assert "stories" in legacy and "timeline" not in legacy
+    assert all("items" not in card for card in legacy["stories"])
+
+    with story_engine._connect() as conn:
+        company_id = conn.execute("SELECT story_id FROM stories WHERE title = ?", (company_title,)).fetchone()[0]
+        conn.execute("""INSERT INTO stories (story_id, bucket, kind, title, symbols_json, last_seen, generated_at, updated_at)
+                        VALUES ('industry', 'theme:test', 'theme', ?, '["600519"]', ?, ?, ?)""",
+                     (industry_title, NOW.isoformat(), NOW.isoformat(), NOW.isoformat()))
+        conn.execute("""INSERT INTO stories (story_id, bucket, kind, title, symbol, last_seen, generated_at, updated_at)
+                        VALUES ('industry-copy', 'sec:600519:test', 'company', ?, '600519', ?, ?, ?)""",
+                     (industry_title, NOW.isoformat(), NOW.isoformat(), NOW.isoformat()))
+        for story_id, content_id, url, access, kind, title in (
+            ("industry", "industry-flash", "https://news.example/story/1", "public", "flash", industry_title),
+            (company_id, "paid", "https://members.example/paid/1", "member", "flash", company_title),
+            (company_id, "note", "https://members.example/note/2", "public", "institution_note", company_title),
+            (company_id, "api", "https://upstream.example/api/index/realinfoList", "public", "flash", company_title),
+            (company_id, "home", "https://publisher.example/", "public", "flash", company_title),
+            (company_id, "other", "https://publisher.example/news/other", "public", "flash", "另一件事"),
+        ):
+            conn.execute("""INSERT INTO story_items (story_id, content_id, role, rank, content_type, title,
+                            source_name, url, access_level, published_at) VALUES (?, ?, 'fact', 0.8, ?, ?, 'test', ?, ?, ?)""",
+                         (story_id, content_id, kind, title, url, access, NOW.isoformat()))
+
+    timeline = stories_by_symbol("600519", timeline=True)["timeline"]
+    assert len(timeline) == 2
+    by_scope = {entry["scope"]: entry for entry in timeline}
+    assert by_scope["company"]["title"] == company_title
+    assert by_scope["related"]["title"] == industry_title
+    assert [source["url"] for source in by_scope["company"]["sources"]] == ["https://news.example/story/0"]
+    assert [source["url"] for source in by_scope["related"]["sources"]] == ["https://news.example/story/1"]
+
+
 def test_window_excludes_stale_content(env):
     _add("old1", "贵州茅台去年渠道调研纪要", hours_ago=200.0)
     _add("old2", "贵州茅台去年渠道调研纪要 续", hours_ago=201.0)

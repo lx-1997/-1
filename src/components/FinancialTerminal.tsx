@@ -6719,7 +6719,7 @@ const FinancialTerminal: React.FC<{ appState?: any }> = () => {
           </div>
           <div className="bbt-qbody">
             {sideNavKey === 'stocks' && !collapsed.eq && watchlistReady && (
-              <WatchlistChanges symbols={watchlist} nameOf={nameOf} />
+              <WatchlistChanges key={session.account?.id ?? 'guest'} symbols={watchlist} nameOf={nameOf} />
             )}
             {quotesError && Object.keys(quotes).length === 0 && watchlist.length > 0 && (
               <div className="bbt-quotes-warn">⚠ 行情源暂时不可用，正在自动重试…</div>

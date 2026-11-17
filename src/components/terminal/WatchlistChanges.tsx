@@ -1,24 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { apiGet } from '../../services/apiClient';
 import { visiblePoll } from '../../utils/visiblePoll';
+import WatchlistEventTimeline, { type WatchlistChange } from './WatchlistEventTimeline';
 import './watchlist-changes.css';
 
 const MAX_SYMBOLS = 16;
 const PREVIEW_ROWS = 6;
 
-interface StockChange {
-  title: string;
-  date: string;
-  time: string;
-  source: string;
-  url: string;
-}
-
 interface StockChangeRow {
   symbol: string;
   date: string;
   coverage: { disclosures: boolean; reports: boolean };
-  items: StockChange[];
+  items: WatchlistChange[];
 }
 
 export default function WatchlistChanges({
@@ -32,6 +25,7 @@ export default function WatchlistChanges({
   const [snapshot, setSnapshot] = useState<{ key: string; date: string; items: StockChangeRow[] } | null>(null);
   const [failedKey, setFailedKey] = useState('');
   const [expanded, setExpanded] = useState(false);
+  const [selected, setSelected] = useState('');
 
   useEffect(() => {
     if (!key) return;
@@ -64,7 +58,8 @@ export default function WatchlistChanges({
   if (!key) return null;
   const data = snapshot?.key === key ? snapshot : null;
   const failed = failedKey === key;
-  const rows = data?.items ?? [];
+  const rows = key.split(',').map(symbol => ({ symbol, row: data?.items.find(item => item.symbol === symbol) }));
+  const selectedRow = rows.find(item => item.symbol === selected)?.row;
   return (
     <section className="bbt-watch-changes" aria-label="自选今日变化">
       <header>
@@ -75,22 +70,23 @@ export default function WatchlistChanges({
       {data && failed && <p role="status">刷新失败，以下为上次查询</p>}
       {rows.length > 0 && (
         <ul>
-          {rows.slice(0, expanded ? MAX_SYMBOLS : PREVIEW_ROWS).map(row => {
-            const item = row.items[0];
-            const hasCoverage = row.coverage.disclosures || row.coverage.reports;
+          {rows.slice(0, expanded ? MAX_SYMBOLS : PREVIEW_ROWS).map(({ symbol, row }) => {
+            const item = row?.items[0];
+            const hasCoverage = row && (row.coverage.disclosures || row.coverage.reports);
             const label = item
-              ? (item.date === row.date ? (item.time || '今日') : `最近 ${item.date.slice(5)}`)
-              : hasCoverage ? '未查到近 7 天公司事件' : '来源暂不可用';
+              ? (item.date === row?.date ? (item.time || '今日') : `最近 ${item.date.slice(5)}`)
+              : hasCoverage ? '未查到近 7 天公司事件' : '';
             return (
-              <li key={row.symbol}>
-                <a className="bbt-watch-change-stock" href={`/stock/${row.symbol}#today-changes`}>{nameOf(row.symbol)}</a>
-                <span className="bbt-watch-change-event">
-                  <small>{label}</small>
-                  {item && <a href={item.url} target="_blank" rel="noopener noreferrer" title={`${item.title} · ${item.source}`}>{item.title}</a>}
-                  {hasCoverage && (!row.coverage.disclosures || !row.coverage.reports) && (
-                    <small>{row.coverage.reports ? '公告来源暂不可用' : '新闻来源暂不可用'}</small>
-                  )}
-                </span>
+              <li key={symbol}>
+                <button type="button" className="bbt-watch-change-row" aria-haspopup="dialog"
+                  aria-label={`${nameOf(symbol)} · 事件时间线`} onClick={() => setSelected(symbol)}>
+                  <span className="bbt-watch-change-stock">{nameOf(symbol)}{label && <small>{label}</small>}</span>
+                  <span className="bbt-watch-change-event">{item?.title || '查看事件时间线'}</span>
+                  <span className="bbt-watch-change-arrow" aria-hidden="true">›</span>
+                </button>
+                {row && (!row.coverage.disclosures || !row.coverage.reports) && (
+                  <small className="bbt-watch-change-coverage">{!hasCoverage ? '公告和新闻来源暂不可用' : row.coverage.reports ? '公告来源暂不可用' : '新闻来源暂不可用'}</small>
+                )}
               </li>
             );
           })}
@@ -102,6 +98,12 @@ export default function WatchlistChanges({
         </button>
       )}
       {eligible.length > MAX_SYMBOLS && <p>展示自选里的前 {MAX_SYMBOLS} 只 A 股。</p>}
+      {selected && rows.some(item => item.symbol === selected) && (
+        <WatchlistEventTimeline key={selected} symbol={selected} name={nameOf(selected)} today={data?.date || ''}
+          changes={selectedRow?.items ?? []}
+          coverageNote={failed ? '公告与新闻刷新失败' : selectedRow && (!selectedRow.coverage.disclosures || !selectedRow.coverage.reports) ? '部分公告或新闻来源暂不可用' : ''}
+          onClose={() => setSelected('')} />
+      )}
     </section>
   );
 }
