@@ -947,6 +947,17 @@ async function resolveAuth(payload) {
   }
   const explicitCookie = normalizeCookieText(payload.cookie || "");
   if (explicitCookie) return { cookie: explicitCookie, aduid: String(payload.aduid || process.env.ZSXQ_ADUID || "") };
+  const platformAuthFile = String(process.env.ZSXQ_AUTH_FILE || "").trim();
+  if (platformAuthFile) {
+    try {
+      const stored = JSON.parse(await fs.readFile(platformAuthFile, "utf8"));
+      const cookie = normalizeCookieText(stored.cookie || "");
+      if (!cookie) throw new Error("Missing platform research credentials");
+      return { cookie, aduid: String(payload.aduid || stored.aduid || "") };
+    } catch {
+      throw new Error("平台研报登录态读取失败，请重新保存登录态后重试。");
+    }
+  }
   const envCookie = normalizeCookieText(process.env.ZSXQ_COOKIE || "");
   if (envCookie) return { cookie: envCookie, aduid: String(payload.aduid || process.env.ZSXQ_ADUID || "") };
   const cached = await readBrowserAuth();
