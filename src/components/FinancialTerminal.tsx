@@ -5952,6 +5952,7 @@ const FinancialTerminal: React.FC<{ appState?: any }> = () => {
         </nav>
         <button type="button" className="bbt-cmd-input" onClick={() => { setPaletteOpen(true); setPq(''); }} aria-label="搜索股票、行业或资讯" title="搜索股票、行业或资讯（点击，或按 /）"><span className="bbt-cmd-mag" aria-hidden="true">⌕</span>{active ? <b>{active} {activeName}</b> : <span className="bbt-cmd-ph">搜索股票、行业或资讯</span>}<span className="bbt-cmd-kbd">/</span></button>
         <span className="bbt-cmd-right">
+          <a className="bbt-guide-link" href="/okx-guide/">欧易注册教程</a>
           <button className="bbt-review-entry bbt-aiqa-entry bbt-primary-action"
             onClick={() => focusSideModule('ai')}
             title="AI 投研问答：自动调行情、估值、快讯和研报">问 AI</button>

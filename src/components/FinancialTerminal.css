@@ -135,6 +135,17 @@
 .bbt-cmd-input { color: var(--blue); font-weight: 400; }
 .bbt-caret { animation: bbt-blink 1s step-end infinite; color: var(--amber); }
 @keyframes bbt-blink { 50% { opacity: 0; } }
+.bbt-guide-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 4px;
+  color: var(--blue);
+  font-size: 13px;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.bbt-guide-link:hover, .bbt-guide-link:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
 .bbt-cmd-right { margin-left: auto; display: flex; align-items: center; flex-wrap: nowrap; justify-content: flex-end; row-gap: 6px; gap: 12px; font-weight: 700; }
 .bbt-mkt.on { color: var(--up); }
 .bbt-mkt.off { color: var(--mute); }
