@@ -67,9 +67,15 @@
 
 /* 原文原件直出（会员）：一次性令牌的源截图/PDF 直接渲染，不经 AI 转写 */
 .bbt-article-reader__source-file { margin: 24px 0 8px; padding: 0; border: 1px solid var(--line-2, rgba(255,255,255,.12)); border-radius: 12px; background: #fff; overflow: hidden; }
-.bbt-article-reader__source-file > summary { cursor: pointer; list-style-position: inside; padding: 8px 12px; background: var(--panel-2, rgba(22,28,34,.96)); color: var(--amber-2, #ffd36a); font-size: 11px; letter-spacing: .06em; }
-.bbt-article-reader__extracting { color: var(--mute, #9aa4b2); letter-spacing: 0; }
+.bbt-article-reader__source-file > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; list-style-position: inside; padding: 8px 12px; background: var(--panel-2, rgba(22,28,34,.96)); color: var(--amber-2, #ffd36a); font-size: 11px; letter-spacing: .06em; }
+.bbt-article-reader__source-title { font-weight: 600; }
+.bbt-article-reader__source-hint { color: var(--mute, #9aa4b2); font-size: 10px; letter-spacing: 0; white-space: nowrap; }
+.bbt-article-reader__source-file > summary:hover { color: var(--text-strong, #f2f6fa); }
+/* 长图不铺满整页：限高滚动，保持原图宽度可读，另给一个在新窗口放大的出口。 */
+.bbt-article-reader__source-frame { max-height: min(74vh, 820px); overflow: auto; overscroll-behavior: contain; background: #fff; }
 .bbt-article-reader__source-img { display: block; width: 100%; height: auto; }
+.bbt-article-reader__source-open { display: block; padding: 8px 12px; border-top: 1px solid var(--line-2, rgba(255,255,255,.12)); background: var(--panel-2, rgba(22,28,34,.96)); color: var(--mute, #9aa4b2); font-size: 11px; text-align: right; text-decoration: none; }
+.bbt-article-reader__source-open:hover { color: var(--text-strong, #f2f6fa); }
 .bbt-article-reader__pdf { display: block; width: 100%; height: 72vh; border: 0; }
 
 .bbt-article-reader__header h1, .bbt-article-reader__paragraph, .bbt-article-reader__takeaways { overflow-wrap: anywhere; }

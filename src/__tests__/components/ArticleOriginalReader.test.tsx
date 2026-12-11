@@ -44,10 +44,25 @@ it('does not invent a summary and keeps original files accessible below extracte
   const { container, getByText, queryByText } = render(<ArticleOriginalReader title="普通文章" content="这是已经提取的正文，保留原文信息供读者核对。" sourceImageUrl="https://example.test/original.png" onAsk={ask} />);
   expect(queryByText('先看要点')).not.toBeInTheDocument();
   const original = container.querySelector('details')!;
-  expect(original.open).toBe(false);
+  // 原文阅读入口默认直出原件，文字只是对照版。
+  expect(original.open).toBe(true);
+  expect(getByText('收起原始截图')).toBeInTheDocument();
+  fireEvent.click(getByText('收起原始截图'));
+  expect(container.querySelector('details')!.open).toBe(false);
+  expect(getByText('展开原始截图')).toBeInTheDocument();
   fireEvent.click(getByText('围绕这篇问 AI'));
   expect(ask).toHaveBeenCalledTimes(1);
   expect(container.querySelector('img')).toHaveAttribute('src', 'https://example.test/original.png');
+});
+
+it('puts the original ahead of extracted text when only a prefix was extracted', () => {
+  const { container, getByText } = render(<ArticleOriginalReader title="长文" content="这是已提取的前段正文，后续段落仍以上游原件为准。" truncated sourceImageUrl="https://example.test/original.png" />);
+  const body = container.querySelector('.bbt-article-reader__body')!;
+  const original = container.querySelector('details')!;
+  expect(original.open).toBe(true);
+  // 原件排在正文之前：先给完整原文，再给对照文字。
+  expect(original.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(getByText(/上方为完整原件/)).toBeInTheDocument();
 });
 it('opens the original immediately when readable extracted text is not available', () => {
   const { container } = render(<ArticleOriginalReader title="原件" sourceImageUrl="https://example.test/original.pdf" extracting />);
@@ -57,6 +72,6 @@ it('opens the original immediately when readable extracted text is not available
 
 it('keeps extraction coverage and ingestion time explicit', () => {
   const { getByText } = render(<ArticleOriginalReader title="部分正文" content="这是已提取的前段正文，后续段落仍以上游原件为准。" createdAt="2026-10-28T01:00:00Z" truncated sourceImageUrl="https://example.test/original.png" />);
-  expect(getByText(/可展开原始文件核对完整内容/)).toBeInTheDocument();
+  expect(getByText(/这里只提取了前段文字/)).toBeInTheDocument();
   expect(getByText(/收录于 2026-10-28/)).toBeInTheDocument();
 });
