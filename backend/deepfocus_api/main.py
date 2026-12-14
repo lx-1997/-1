@@ -10657,9 +10657,14 @@ async def public_sitemap() -> Response:
 
 
 
-def _seo_related_stocks(symbol: str, market: str) -> list[dict[str, Any]]:
-    """「大家也在看」：同市场近期热门优先，不足补全局热门（站内推荐 + SEO 内链）。"""
-    related = data_hot_symbols("verdict", market=market or None, days=30, limit=8, exclude=symbol)
+async def _seo_related_stocks(symbol: str, market: str) -> list[dict[str, Any]]:
+    """「大家也在看」：同市场近期热门优先，不足补全局热门（站内推荐 + SEO 内链）。
+
+    热度查询走线程池：同步 SQLite 分组计数曾把事件循环整段占住，/health 一起超时。
+    """
+    related = await asyncio.to_thread(
+        data_hot_symbols, "verdict", market=market or None, days=30, limit=8, exclude=symbol
+    )
     if len(related) < 8:
         seen = {r["symbol"] for r in related} | {symbol}
         related += [r for r in data_hot_symbols("verdict", days=30, limit=16, exclude=symbol) if r["symbol"] not in seen][: 8 - len(related)]
@@ -10739,7 +10744,7 @@ async def public_stock_page(symbol: str, request: Request, market: str = "") -> 
                     ts_dict.pop(heavy, None)
                 await async_record_datapoint("seo_tear_sheet", sym, ts_dict, market=(market or "").upper())
     await async_record_datapoint("seo_view", sym, {"path": "stock"}, market=(market or "").upper())  # 页面热度（推荐/榜单信号）
-    related = _seo_related_stocks(sym, (market or "").upper())
+    related = await _seo_related_stocks(sym, (market or "").upper())
     from .stock_changes import beijing_today, is_supported_symbol, stock_changes, summarize_changes
 
     changes = None

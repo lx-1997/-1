@@ -664,9 +664,21 @@ async def _gather_md(codes: list[str], priority: Optional[list[str]] = None) -> 
     return out
 
 
+_MARKET_DATA_TIMEOUT = 240.0  # 秒：一次行情抓取的硬上限，防止 tick 线程被外部源拖死
+
+
 def _market_data(codes: list[str], priority: Optional[list[str]] = None) -> dict[str, dict]:
+    """同步入口：在线程里跑一轮异步行情抓取。
+
+    必须带硬超时——`asyncio.run` 收尾会等所有任务取消，某个源不回包时该线程会永久
+    停在 `_cancel_all_tasks`，后续每轮 tick 再泄漏一个线程和一份内存（2026-12-14
+    线上实例涨到 2.7G swap 的直接原因）。超时后本轮按无行情处理，下一轮重来。
+    """
+    async def _bounded() -> dict[str, dict]:
+        return await asyncio.wait_for(_gather_md(codes, priority), timeout=_MARKET_DATA_TIMEOUT)
+
     try:
-        return asyncio.run(_gather_md(codes, priority))
+        return asyncio.run(_bounded())
     except Exception:  # noqa: BLE001
         return {}
 

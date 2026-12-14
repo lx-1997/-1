@@ -281,3 +281,33 @@ def test_writer_queue_count_is_bounded(store, monkeypatch):
         assert await store.shutdown_data_store()
 
     asyncio.run(run())
+
+
+def test_hot_symbols_cache_and_covering_index(store):
+    """热度榜必须有覆盖索引，且短窗口内重复查询不再回表扫描。"""
+    for i in range(12):
+        store.record("verdict", "600000", {"i": i}, market="CN")
+        store.record("verdict", "000001", {"i": i}, market="CN")
+    with closing(store._connect()) as conn:
+        idx = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    assert "idx_data_points_hot" in idx
+
+    first = store.hot_symbols("verdict", days=30, limit=5)
+    second = store.hot_symbols("verdict", days=30, limit=5)
+    assert first == second
+    assert first and first[0]["symbol"] in {"600000", "000001"}
+    # 缓存返回副本：改返回值不能污染缓存。
+    first.append({"symbol": "POLLUTED"})
+    assert store.hot_symbols("verdict", days=30, limit=5)[-1]["symbol"] != "POLLUTED"
+
+
+def test_seo_tear_sheet_retention_is_capped(store):
+    """速判卡只读最新一条，留存必须封顶，否则单表膨胀拖慢全部分组统计。"""
+    for i in range(30):
+        store.record("seo_tear_sheet", "600000", {"i": i}, market="CN")
+    with closing(store._connect()) as conn:
+        n = conn.execute(
+            "SELECT COUNT(*) FROM data_points WHERE kind='seo_tear_sheet' AND symbol='600000'"
+        ).fetchone()[0]
+    assert n == data_store._keep_for("seo_tear_sheet")
+    assert n <= 10

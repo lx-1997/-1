@@ -66,12 +66,26 @@ def init_data_store() -> None:
             "CREATE INDEX IF NOT EXISTS idx_data_points_lookup "
             "ON data_points(kind, symbol, recorded_ts DESC)"
         )
+        # 覆盖索引：hot_symbols 只读 (kind, recorded_ts, symbol, market) 就能完成
+        # 时间窗内分组计数，不必回表扫 payload_json（速判卡 payload 可达数 KB）。
+        # 没有它时每个 /stock 页面触发一次全 kind 扫描，直接卡死事件循环（2026-12-14 线上事故）。
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_data_points_hot "
+            "ON data_points(kind, recorded_ts, symbol, market)"
+        )
         conn.commit()
     prune()  # 启动时修剪一次，给每个序列封顶（绝不抛）
 
 
 # 每次写入只修剪当前序列，用 lookup 索引封顶；请求路径不做全表窗口排序。
 KEEP_PER_SERIES = 500
+# 逐 kind 覆盖：SEO 速判卡是「只读最新一条」的缓存，单条 3~4KB、标的近 6000 个，
+# 按全局 500 条/序列留存会把库顶到近 1GB，拖慢同表所有分组统计。这里压到个位数。
+KEEP_PER_KIND = {"seo_tear_sheet": 8, "seo_view": 200}
+
+
+def _keep_for(kind: str) -> int:
+    return max(1, int(KEEP_PER_KIND.get(kind, KEEP_PER_SERIES)))
 
 
 def _record_values(kind: str, sym: str, values: tuple[Any, ...]) -> bool:
@@ -81,7 +95,7 @@ def _record_values(kind: str, sym: str, values: tuple[Any, ...]) -> bool:
                 "INSERT INTO data_points(kind, symbol, market, payload_json, recorded_at, recorded_ts) "
                 "VALUES (?,?,?,?,?,?)", values,
             )
-            _prune_series(conn, kind, sym, max(1, int(KEEP_PER_SERIES)))
+            _prune_series(conn, kind, sym, _keep_for(kind))
             conn.commit()
         return True
     except Exception:
@@ -274,6 +288,12 @@ def history(kind: str, symbol: str, *, limit: int = 200) -> list[dict]:
     return out
 
 
+_HOT_CACHE: dict[tuple, tuple[float, list[dict]]] = {}
+_HOT_CACHE_TTL = 30.0      # 秒：榜单允许半分钟陈旧，换取请求路径零 SQLite 扫描
+_HOT_CACHE_MAX = 64
+_HOT_LOCK = threading.Lock()
+
+
 def hot_symbols(
     kind: str = "verdict",
     *,
@@ -287,7 +307,14 @@ def hot_symbols(
     这是站内推荐/「大家也在看」的数据基础——用户研判越多的标的排得越靠前，
     用户量越大榜单越准（数据网络效应的起点）。失败 → []。
     """
-    since = time.time() - max(0.0, float(days)) * 86400.0
+    cache_key = (kind, (market or "").upper(), round(float(days), 3),
+                 int(limit), (exclude or "").upper().strip())
+    now = time.time()
+    with _HOT_LOCK:
+        hit = _HOT_CACHE.get(cache_key)
+    if hit and now - hit[0] < _HOT_CACHE_TTL:
+        return [dict(r) for r in hit[1]]
+    since = now - max(0.0, float(days)) * 86400.0
     sql = (
         "SELECT symbol, market, COUNT(*) AS n, MAX(recorded_ts) AS ts "
         "FROM data_points WHERE kind=? AND recorded_ts>=?"
@@ -306,10 +333,15 @@ def hot_symbols(
             rows = conn.execute(sql, params).fetchall()
     except Exception:
         return []
-    return [
+    out = [
         {"symbol": r["symbol"], "market": r["market"], "count": int(r["n"])}
         for r in rows
     ]
+    with _HOT_LOCK:
+        if len(_HOT_CACHE) >= _HOT_CACHE_MAX:
+            _HOT_CACHE.clear()
+        _HOT_CACHE[cache_key] = (now, [dict(r) for r in out])
+    return out
 
 
 def stats() -> dict[str, Any]:
@@ -354,7 +386,8 @@ def prune(keep_per_series: Optional[int] = None) -> int:
             series = conn.execute("SELECT DISTINCT kind, symbol FROM data_points").fetchall()
             deleted = 0
             for row in series:
-                deleted += _prune_series(conn, row["kind"], row["symbol"], max(1, int(keep)))
+                keep_k = _keep_for(row["kind"]) if keep_per_series is None else max(1, int(keep))
+                deleted += _prune_series(conn, row["kind"], row["symbol"], keep_k)
                 conn.commit()
             return deleted
     except Exception:
